@@ -62,7 +62,6 @@ import ghidra.util.task.SwingUpdateManager;
 import ghidra.util.worker.Worker;
 import junit.framework.AssertionFailedError;
 import resources.icons.UrlImageIcon;
-import sun.awt.AppContext;
 import util.CollectionUtils;
 import utility.application.ApplicationLayout;
 
@@ -712,13 +711,30 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 	private static <T extends ComponentProvider> T getComponentProvider(
 			DockingWindowManager windowManager, Class<T> clazz) {
 
+		/*
+			// Note: this code doesn't really make sense anymore.  If test pass, then delete this
+			// and getDetachedWindowProvider() 
+		
 		T detached = getDetachedWindowProvider(clazz, windowManager);
 		if (detached != null) {
 			return detached;
 		}
+		*/
 
 		T t = windowManager.getComponentProvider(clazz);
 		return t;
+	}
+
+	private static <T extends ComponentProvider> T getComponentProvider(
+			DockingWindowManager windowManager, Class<T> clazz, String title) {
+
+		List<T> allProviders = windowManager.getComponentProviders(clazz);
+		for (T t : allProviders) {
+			if (t.getTitle().equals(title)) {
+				return t;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -809,8 +825,8 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 		int totalTime = 0;
 		while (totalTime <= DEFAULT_WAIT_TIMEOUT) {
 
-			T t = getComponentProvider(windowManager, clazz);
-			if (Objects.deepEquals(title, t.getTitle())) {
+			T t = getComponentProvider(windowManager, clazz, title);
+			if (t != null && title.equals(t.getTitle())) {
 				return t;
 			}
 			totalTime += sleep(DEFAULT_WAIT_DELAY);
@@ -818,73 +834,6 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 
 		throw new AssertionFailedError(
 			"Timed-out waiting for ComponentProvider of class: " + clazz);
-	}
-
-	/** These providers are those that appear in dialogs outside of the main frame **/
-	private static <T extends ComponentProvider> T getDetachedWindowProvider(
-			final Class<T> providerClass, final DockingWindowManager windowManager) {
-
-		Objects.requireNonNull(windowManager, "DockingWindowManager cannot be null");
-
-		AtomicReference<T> ref = new AtomicReference<>();
-
-		runSwing(() -> {
-			Object rootNode = getInstanceField("root", windowManager);
-			List<?> windowNodeList = (List<?>) invokeInstanceMethod("getDetachedWindows", rootNode);
-			for (Object windowNode : windowNodeList) {
-				Object childNode = getInstanceField("child", windowNode);
-				ComponentProvider provider = getComponentProviderFromNode(childNode, providerClass);
-
-				if (provider != null) {
-					ref.set(providerClass.cast(provider));
-				}
-			}
-		});
-
-		return ref.get();
-	}
-
-	/**
-	 * A recursive method to get the first encountered ComponentProvider instance of the give
-	 * component provider class.
-	 * <p>
-	 * Note: this method assumes the given node is not a RootNode, but a child thereof
-	 *
-	 * @param node The <code>Node</code> instance that contains the desired <code>ComponentProvider</code>
-	 *        or other nodes.
-	 * @param providerClass The <code>ComponentProvider</code> class for which to search.
-	 */
-	private static ComponentProvider getComponentProviderFromNode(Object node,
-			Class<? extends ComponentProvider> providerClass) {
-		Class<?> nodeClass = node.getClass();
-		String className = nodeClass.getName();
-
-		if (className.indexOf("ComponentNode") != -1) {
-			List<ComponentPlaceholder> infoList = CollectionUtils.asList(
-				(List<?>) getInstanceField("windowPlaceholders", node), ComponentPlaceholder.class);
-			for (ComponentPlaceholder info : infoList) {
-				ComponentProvider provider = info.getProvider();
-				if ((provider != null) && providerClass.isAssignableFrom(provider.getClass())) {
-					return provider;
-				}
-			}
-		}
-		else if (className.indexOf("WindowNode") != -1) {
-			Object childNode = getInstanceField("child", node);
-			return getComponentProviderFromNode(childNode, providerClass);// recurse
-		}
-		else if (className.indexOf("SplitNode") != -1) {
-			Object leftNode = getInstanceField("child1", node);
-			ComponentProvider leftProvider = getComponentProviderFromNode(leftNode, providerClass);// recurse
-			if (leftProvider != null) {
-				return leftProvider;
-			}
-
-			Object rightNode = getInstanceField("child2", node);
-			return getComponentProviderFromNode(rightNode, providerClass);// recurse
-		}
-
-		return null;
 	}
 
 	/**
@@ -1521,14 +1470,23 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 	 *
 	 * @param tc the text component
 	 */
-	private static void forceTextComponentFocus(JTextComponent tc) {
+	private static void workAroundTextComponentFocusIssue(JTextComponent tc) {
 
 		runSwing(() -> {
 
-			// Update Swing's notion of the focused component
-			Object contextKey = getInstanceField("FOCUSED_COMPONENT", tc);
-			AppContext context = AppContext.getAppContext();
-			context.put(contextKey, tc);
+			/*
+			 	Posterity Note: we used to avoid text typing focus issues with multiple windows 
+			 	from multiple tests running at the same time by forcing the given text component to
+			 	be the focused component. This would force Java's 'NotifyAction' class to deliver
+			 	the event. The method we used below is no longer supported, as AppContext has been
+			 	removed. If we find tests failing due to focus issues, then we need to find a 
+			 	different way to force key event delivery.
+			 	
+			 	// "JTextComponent_FocusedComponent"
+				Object contextKey = getInstanceField("FOCUSED_COMPONENT", tc);
+				AppContext context = AppContext.getAppContext();
+				context.put(contextKey, tc);
+			 */
 
 			/*
 			 	The FlatLaf will select all text in a text field when it gains focus.  This will 
@@ -1771,6 +1729,8 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 
 			triggerKey(destination, mods, keyCode, c, consumer);
 		}
+
+		waitForSwing();
 	}
 
 	/**
@@ -1811,7 +1771,7 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 		Objects.requireNonNull(consumer);
 
 		if (c instanceof JTextComponent tf) {
-			forceTextComponentFocus(tf);
+			workAroundTextComponentFocusIssue(tf);
 		}
 
 		KeyEvent pressedKE = new KeyEvent(c, KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
@@ -1836,7 +1796,7 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 
 		runSwing(() -> {
 			if (TestKeyEventDispatcher.dispatchKeyEvent(e)) {
-				return; // already handled
+				return; // already handled by the application's dispatcher
 			}
 
 			dispatchKeyEventDirectlyToComponent(c, e);
@@ -1847,8 +1807,13 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 	}
 
 	private static void dispatchKeyEventDirectlyToComponent(Component c, KeyEvent e) {
-		// we have to call the method directly, but it is restricted, so use some magic
-		invokeInstanceMethod("processEvent", c, new Class[] { AWTEvent.class }, new Object[] { e });
+
+		KeyboardFocusManager kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+		kfm.redispatchEvent(c, e);
+
+		// This is the call we used to make. It requires testing in the IDE to allow access, which
+		// is annoying for developers.
+		// invokeInstanceMethod("processEvent", c, new Class[] { AWTEvent.class }, new Object[] { e });
 	}
 
 	/**
@@ -2125,14 +2090,15 @@ public abstract class AbstractDockingTest extends AbstractGuiTest {
 		if (!rootNode.getName().equals(rootName)) {
 			throw new RuntimeException(
 				"When selecting paths by name the first path element must be the " +
-					"name of the root node - path: " + StringUtils.join(path, '.'));
+					"name of the root node '" + rootNode.getName() + "' - path: " +
+					StringUtils.join(path, '.'));
 		}
 		GTreeNode node = rootNode;
 		for (int i = 1; i < path.length; i++) {
 			GTreeNode child = node.getChild(path[i]);
 			if (child == null) {
 				throw new RuntimeException(
-					"Can't find path " + StringUtils.join(path, '.') + "   failed at " + path[i]);
+					"Can't find path " + StringUtils.join(path, '/') + "   failed at " + path[i]);
 			}
 			node = child;
 		}

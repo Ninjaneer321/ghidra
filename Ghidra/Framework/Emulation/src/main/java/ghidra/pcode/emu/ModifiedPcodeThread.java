@@ -133,6 +133,11 @@ public class ModifiedPcodeThread<T> extends DefaultPcodeThread<T> {
 			}
 
 			@Override
+			public boolean canInterrupt() {
+				return true;
+			}
+
+			@Override
 			public boolean hasSideEffects() {
 				return true;
 			}
@@ -144,6 +149,16 @@ public class ModifiedPcodeThread<T> extends DefaultPcodeThread<T> {
 
 			@Override
 			public boolean canInlinePcode() {
+				return false;
+			}
+
+			@Override
+			public boolean isOutSigned() {
+				return false;
+			}
+
+			@Override
+			public boolean isInSigned(int index) {
 				return false;
 			}
 
@@ -164,6 +179,7 @@ public class ModifiedPcodeThread<T> extends DefaultPcodeThread<T> {
 		}
 
 		Map<String, PcodeUseropDefinition<T>> userops;
+		private final SymbolsCache symbolsCache = new SymbolsCache(this);
 
 		private Map<String, PcodeUseropDefinition<T>> computeUserops() {
 			if (modifier == null) {
@@ -183,6 +199,11 @@ public class ModifiedPcodeThread<T> extends DefaultPcodeThread<T> {
 				userops = computeUserops();
 			}
 			return userops;
+		}
+
+		@Override
+		public PcodeUseropSymbolMap getSymbols(SleighLanguage language) {
+			return symbolsCache.getSymbols(language);
 		}
 	}
 

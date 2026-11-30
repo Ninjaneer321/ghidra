@@ -251,6 +251,9 @@ public class NeLoader extends AbstractOrdinalSupportLoader {
 
 				int offset = segments[i].getOffsetShiftAligned();
 				int length = Short.toUnsignedInt(segments[i].getLength());
+				if (length == 0 && offset != 0) {
+					length = 0x10000;
+				}
 				int minalloc = Short.toUnsignedInt(segments[i].getMinAllocSize());
 				if (minalloc == 0) {
 					minalloc = 0x10000;
@@ -580,7 +583,7 @@ public class NeLoader extends AbstractOrdinalSupportLoader {
 					log.appendMsg("NE - constant entry point...");
 				}
 				else {
-					seg = st.getSegments()[bundle.getType() - 1].getSegmentID();
+					seg = st.getSegments()[Byte.toUnsignedInt(bundle.getType()) - 1].getSegmentID();
 				}
 				int off = Short.toUnsignedInt(pt.getOffset());
 				Address addr = space.getAddress(seg, off);
@@ -669,7 +672,8 @@ public class NeLoader extends AbstractOrdinalSupportLoader {
 				int relocType = reloc.getType();
 				int byteLength = SegmentRelocation.TYPE_LENGTHS[relocType];
 
-				do {
+				Set<Integer> processedOffsets = new HashSet<>();
+				while (processedOffsets.add(offset)) {
 					// TODO: it appears that offset may be a far-offset and not always a segment-offset
 					SegmentedAddress address = space.getAddress(segment, offset);
 					try {
@@ -684,14 +688,13 @@ public class NeLoader extends AbstractOrdinalSupportLoader {
 					if (reloc.isAdditive()) {
 						break;
 					}
-					if (offset <= 0 || offset >= 0xffff) {
+					if (offset < 0 || offset >= 0xffff) {
 						break;
 					}
 					if (monitor.isCancelled()) {
 						break;
 					}
 				}
-				while (true);
 			}
 		}
 	}
@@ -699,10 +702,13 @@ public class NeLoader extends AbstractOrdinalSupportLoader {
 	private int relocate(Memory memory, SegmentRelocation reloc, SegmentedAddress address,
 			SegmentedAddress relocAddr) throws MemoryAccessException {
 
-		int value = 0;
+		int value = -1;
 		switch (reloc.getType()) {
 			case SegmentRelocation.TYPE_LO_BYTE: {
-				value = memory.getByte(address) & 0xff;
+				byte[] link = new byte[2];
+				if (memory.getBytes(address, link) == link.length) {
+					value = Byte.toUnsignedInt(link[0]) | Byte.toUnsignedInt(link[1]) << 8;
+				}
 
 				memory.setByte(address, (byte) relocAddr.getSegmentOffset());
 				break;
@@ -832,6 +838,11 @@ public class NeLoader extends AbstractOrdinalSupportLoader {
 	@Override
 	public Collection<String> getAssociatedFileExtensions() {
 		return List.of("exe", "dll");
+	}
+
+	@Override
+	protected List<String> getCompatibleLibraryFormats() {
+		return List.of(NE_NAME, MzLoader.MZ_NAME);
 	}
 
 }

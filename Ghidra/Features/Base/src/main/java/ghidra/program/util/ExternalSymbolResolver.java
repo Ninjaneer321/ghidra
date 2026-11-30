@@ -23,10 +23,13 @@ import java.util.function.Consumer;
 import db.Transaction;
 import ghidra.app.util.opinion.Loaded;
 import ghidra.framework.model.*;
-import ghidra.program.model.listing.*;
+import ghidra.program.database.symbol.MemorySymbol;
+import ghidra.program.model.listing.Library;
+import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.*;
 import ghidra.util.Msg;
-import ghidra.util.exception.*;
+import ghidra.util.exception.CancelledException;
+import ghidra.util.exception.VersionException;
 import ghidra.util.task.TaskMonitor;
 
 /**
@@ -212,6 +215,9 @@ public class ExternalSymbolResolver implements Closeable {
 			logger.accept("\t%d external symbols resolved, %d remain unresolved"
 					.formatted(getResolvedSymbolCount(), unresolvedExternalFunctionIds.size()));
 			for (ExtLibInfo extLib : extLibs) {
+				if (Library.UNKNOWN.equals(extLib.getName())) {
+					continue;
+				}
 				String libPath = extLib.getAssociatedProgramPath();
 				String loggedLibPath = libPath != null ? libPath : "missing";
 				if (extLib.problem != null) {
@@ -221,7 +227,7 @@ public class ExternalSymbolResolver implements Closeable {
 				else if (libPath != null) {
 					logger.accept(
 						"\t[%s] -> %s, %d new symbols resolved".formatted(extLib.getName(),
-						loggedLibPath, extLib.resolvedSymbols.size()));
+							loggedLibPath, extLib.resolvedSymbols.size()));
 				}
 				else {
 					logger.accept("\t[%s] -> %s".formatted(extLib.getName(), loggedLibPath));
@@ -269,7 +275,9 @@ public class ExternalSymbolResolver implements Closeable {
 				try (Transaction tx = program.openTransaction("Resolve External Symbols")) {
 					for (ExtLibInfo extLib : extLibs) {
 						monitor.checkCancelled();
-						resolveSymbolsToLibrary(extLib);
+						if (extLib.libProgram != null) {
+							resolveSymbolsToLibrary(extLib);
+						}
 					}
 				}
 			}
@@ -292,11 +300,11 @@ public class ExternalSymbolResolver implements Closeable {
 				Program libProg = libPath != null ? getLibraryProgram(libPath) : null;
 				Throwable problem =
 					libProg == null && libPath != null ? problemLibraries.get(libPath) : null;
-				result.add(new ExtLibInfo(lib, problem));
+				result.add(new ExtLibInfo(lib, libProg, problem));
 			}
 			return result;
 		}
-		
+
 		/**
 		 * Moves unresolved functions from the EXTERNAL/UNKNOWN namespace to the namespace of the 
 		 * external library if the extLib publishes a symbol with a matching name.
@@ -322,17 +330,10 @@ public class ExternalSymbolResolver implements Closeable {
 				ExternalLocation extLoc = externalManager.getExternalLocation(s);
 				String extLocName =
 					Objects.requireNonNullElse(extLoc.getOriginalImportedName(), extLoc.getLabel());
-				if (isExportedSymbol(program, extLocName)) {
-					try {
-						s.setNamespace(extLib.lib);
-						idIterator.remove();
-						extLib.resolvedSymbols.add(s.getName());
-					}
-					catch (DuplicateNameException | InvalidInputException
-							| CircularDependencyException e) {
-						Msg.error(ExternalSymbolResolver.class,
-							"Error setting external symbol namespace for " + extLoc.getLabel(), e);
-					}
+				if (isExportedSymbol(extLib.libProgram, extLocName)) {
+					((MemorySymbol) s).setLibrary(extLib.lib);
+					idIterator.remove();
+					extLib.resolvedSymbols.add(s.getName());
 				}
 			}
 		}
@@ -360,6 +361,7 @@ public class ExternalSymbolResolver implements Closeable {
 		private class ExtLibInfo {
 
 			final Library lib;
+			final Program libProgram; // may be null
 			final List<String> resolvedSymbols = new ArrayList<>();
 			final Throwable problem;
 
@@ -367,13 +369,15 @@ public class ExternalSymbolResolver implements Closeable {
 			 * Define external Library dependency associated with {@link ProgramSymbolResolver}
 			 * instance.
 			 * @param lib external library dependency
-			 * @param problem exception which occured while accessing Library
+			 * @param libProgram imported or discovered program which corresponds to lib, or null if not found
+			 * @param problem exception which occurred while accessing Library
 			 */
-			ExtLibInfo(Library lib, Throwable problem) {
+			ExtLibInfo(Library lib, Program libProgram, Throwable problem) {
 				if (program != lib.getSymbol().getProgram()) {
 					throw new AssertionError("Program mismatch");
 				}
 				this.lib = lib;
+				this.libProgram = libProgram;
 				this.problem = problem;
 			}
 
@@ -416,7 +420,9 @@ public class ExternalSymbolResolver implements Closeable {
 	 * @return true if program publishes a symbol the specified name
 	 */
 	private static boolean isExportedSymbol(Program program, String name) {
-
+		if (program == null) {
+			return false;
+		}
 		for (Symbol s : program.getSymbolTable().getLabelOrFunctionSymbols(name, null)) {
 			if (s.isExternalEntryPoint()) {
 				return true;

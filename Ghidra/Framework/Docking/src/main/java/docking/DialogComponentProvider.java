@@ -488,7 +488,14 @@ public class DialogComponentProvider
 		okButton.setMnemonic('K');
 		okButton.setName("OK");
 		okButton.getAccessibleContext().setAccessibleName("OK");
-		okButton.addActionListener(e -> okCallback());
+		okButton.addActionListener(e -> {
+
+			int mods = e.getModifiers();
+			// Note: action event does not use extended modifiers; use the deprecated values
+			@SuppressWarnings("deprecation")
+			boolean isMouseClick = (mods & InputEvent.BUTTON1_MASK) == InputEvent.BUTTON1_MASK;
+			okCallback(isMouseClick);
+		});
 		addButton(okButton);
 	}
 
@@ -501,7 +508,7 @@ public class DialogComponentProvider
 		cancelButton.setMnemonic('C');
 		cancelButton.setName("Cancel");
 		cancelButton.getAccessibleContext().setAccessibleName("Cancel");
-		cancelButton.addActionListener(e -> cancelCallback());
+		cancelButton.addActionListener(_ -> cancelCallback());
 		addButton(cancelButton);
 	}
 
@@ -514,7 +521,7 @@ public class DialogComponentProvider
 		dismissButton.setMnemonic('D');
 		dismissButton.setName("Dismiss");
 		dismissButton.getAccessibleContext().setAccessibleName("Dismiss");
-		dismissButton.addActionListener(e -> dismissCallback());
+		dismissButton.addActionListener(_ -> dismissCallback());
 		addButton(dismissButton);
 	}
 
@@ -527,7 +534,7 @@ public class DialogComponentProvider
 		applyButton.setMnemonic('A');
 		applyButton.setName("Apply");
 		applyButton.getAccessibleContext().setAccessibleName("Apply");
-		applyButton.addActionListener(e -> applyCallback());
+		applyButton.addActionListener(_ -> applyCallback());
 		addButton(applyButton);
 	}
 
@@ -800,7 +807,7 @@ public class DialogComponentProvider
 				showProgressBar(localTitle, hasProgress, canCancel);
 			}
 			else {
-				showTimer = new Timer(delay, ev -> {
+				showTimer = new Timer(delay, _ -> {
 					if (taskScheduler.isBusy()) {
 						showProgressBar(localTitle, hasProgress, canCancel);
 						showTimer = null;
@@ -921,6 +928,15 @@ public class DialogComponentProvider
 	 */
 	protected void okCallback() {
 		Msg.debug(this, "Ok button pressed");
+	}
+
+	/**
+	 * A version of the OK callback that allows clients to know if the action is a result of a 
+	 * mouse click or the Enter key.
+	 * @param mouseClick true if the mouse clicked the OK button
+	 */
+	protected void okCallback(boolean mouseClick) {
+		okCallback();
 	}
 
 	/**
@@ -1283,8 +1299,12 @@ public class DialogComponentProvider
 	}
 
 	/**
-	 * Signals to this provider that it needs to updated the enabled state of its managed
-	 * actions.
+	 * Signals to this provider that it needs to update the enabled state of its managed actions.
+	 * <p>
+	 * This method works differently than {@link ComponentProvider#contextChanged()} in that this
+	 * method does not use the framework to update context.  Calls to this method will only affect
+	 * this dialog. Dialog actions are generally managed by the dialog and are not fully integrated
+	 * into the framework. 
 	 */
 	protected void notifyContextChanged() {
 		ActionContext context = getActionContext(null);
